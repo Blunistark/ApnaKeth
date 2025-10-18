@@ -191,6 +191,8 @@ services:
       - ANALYZED_DB_USER=postgres
       - ANALYZED_DB_PASSWORD=${ANALYZED_DB_PASSWORD}
       - JWT_SECRET=${JWT_SECRET}
+      - NODE_ENV=production
+      - PORT=3000
 
   rabbitmq:
     image: rabbitmq:3-management

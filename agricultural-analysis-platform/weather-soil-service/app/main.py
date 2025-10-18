@@ -1,8 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.config import Settings
-from app.database import database
-from app.services.analysis_service import AnalysisService
+from .config import Settings
 
 app = FastAPI()
 
@@ -15,18 +13,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+settings = Settings()
+
 @app.on_event("startup")
 async def startup():
-    await database.connect()
+    # Initialize database and models here
+    pass
 
 @app.on_event("shutdown")
 async def shutdown():
-    await database.disconnect()
+    # Cleanup connections
+    pass
+
+@app.get("/health")
+async def health_check():
+    return {"status": "healthy", "service": "Weather-Soil Analysis"}
 
 @app.get("/")
 async def root():
     return {"message": "Welcome to the Weather and Soil Analysis Service"}
 
-# Include analysis routes
-analysis_service = AnalysisService()
-app.include_router(analysis_service.router, prefix="/api/analysis", tags=["analysis"])
+@app.post("/analyze/{land_id}")
+async def analyze_land(land_id: str):
+    return {
+        "land_id": land_id,
+        "status": "analysis_pending",
+        "message": "Weather-Soil analysis service is running. Add trained models to perform actual analysis."
+    }

@@ -1,14 +1,14 @@
-from pydantic import BaseSettings
+from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     # RabbitMQ configuration
-    RABBITMQ_HOST: str
-    RABBITMQ_USER: str
-    RABBITMQ_PASSWORD: str
+    RABBITMQ_HOST: str = "localhost"
+    RABBITMQ_USER: str = "guest"
+    RABBITMQ_PASSWORD: str = "guest"
 
     # Model paths
-    HVSI_MODEL_PATH: str
-    ENVI_MODEL_PATH: str
+    HVSI_MODEL_PATH: str = "trained_models/hvsi_model.h5"
+    ENVI_MODEL_PATH: str = "trained_models/envi_model.pth"
 
     class Config:
         env_file = ".env"

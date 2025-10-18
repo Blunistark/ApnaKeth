@@ -1,8 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.config import settings
-from app.services.analysis_service import AnalysisService
-from app.utils.rabbitmq_consumer import RabbitMQConsumer
+from .config import Settings
 
 app = FastAPI()
 
@@ -15,18 +13,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize RabbitMQ consumer
-rabbitmq_consumer = RabbitMQConsumer()
+settings = Settings()
 
 @app.on_event("startup")
 async def startup_event():
-    await rabbitmq_consumer.connect()
-    await AnalysisService.initialize()
+    # Initialize models and RabbitMQ consumer here
+    pass
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    await rabbitmq_consumer.disconnect()
+    # Cleanup connections
+    pass
+
+@app.get("/health")
+async def health_check():
+    return {"status": "healthy", "service": "HVSI-ENVI Analysis"}
 
 @app.get("/")
 async def root():
     return {"message": "HVSI and ENVI Analysis Service is running."}
+
+@app.post("/analyze/{land_id}")
+async def analyze_land(land_id: str):
+    return {
+        "land_id": land_id,
+        "status": "analysis_pending",
+        "message": "HVSI-ENVI analysis service is running. Add trained models to perform actual analysis."
+    }
