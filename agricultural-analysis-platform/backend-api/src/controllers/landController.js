@@ -1,9 +1,9 @@
-const Land = require('../models/LandParcel');
-const FarmerProfile = require('../models/FarmerProfile');
+const { userPool } = require('../config/database');
+const { v4: uuidv4 } = require('uuid');
 
 exports.createLand = async (req, res) => {
     try {
-        const { coordinates, name } = req.body;
+        const { coordinates, name, crop_type } = req.body;
         const farmerId = req.user.farmer_id;
 
         // Validate coordinates (must be a valid polygon)
@@ -13,18 +13,18 @@ exports.createLand = async (req, res) => {
 
         // Calculate area from coordinates (simplified example)
         const area = calculateArea(coordinates);
+        const land_id = uuidv4();
 
-        const newLand = await Land.create({
-            farmer_id: farmerId,
-            name,
-            coordinates,
-            area,
-            is_active: true,
-            registration_date: new Date(),
-        });
+        const result = await userPool.query(
+            `INSERT INTO land_parcels (land_id, farmer_id, name, coordinates, area, crop_type, is_active, registration_date)
+             VALUES ($1, $2, $3, $4, $5, $6, true, NOW())
+             RETURNING land_id, farmer_id, name, coordinates, area, crop_type, is_active, registration_date`,
+            [land_id, farmerId, name, JSON.stringify(coordinates), area, crop_type]
+        );
 
-        return res.status(201).json(newLand);
+        return res.status(201).json(result.rows[0]);
     } catch (error) {
+        console.error('Create land error:', error);
         return res.status(500).json({ error: 'Failed to create land parcel' });
     }
 };
@@ -32,9 +32,13 @@ exports.createLand = async (req, res) => {
 exports.getLands = async (req, res) => {
     try {
         const farmerId = req.user.farmer_id;
-        const lands = await Land.findAll({ where: { farmer_id: farmerId, is_active: true } });
-        return res.status(200).json(lands);
+        const result = await userPool.query(
+            'SELECT * FROM land_parcels WHERE farmer_id = $1 AND is_active = true ORDER BY registration_date DESC',
+            [farmerId]
+        );
+        return res.status(200).json(result.rows);
     } catch (error) {
+        console.error('Get lands error:', error);
         return res.status(500).json({ error: 'Failed to retrieve lands' });
     }
 };
@@ -42,14 +46,18 @@ exports.getLands = async (req, res) => {
 exports.getLandById = async (req, res) => {
     try {
         const { land_id } = req.params;
-        const land = await Land.findByPk(land_id);
+        const result = await userPool.query(
+            'SELECT * FROM land_parcels WHERE land_id = $1',
+            [land_id]
+        );
 
-        if (!land || land.farmer_id !== req.user.farmer_id) {
+        if (result.rows.length === 0 || result.rows[0].farmer_id !== req.user.farmer_id) {
             return res.status(404).json({ error: 'Land not found or access denied' });
         }
 
-        return res.status(200).json(land);
+        return res.status(200).json(result.rows[0]);
     } catch (error) {
+        console.error('Get land by ID error:', error);
         return res.status(500).json({ error: 'Failed to retrieve land' });
     }
 };
@@ -57,20 +65,51 @@ exports.getLandById = async (req, res) => {
 exports.updateLand = async (req, res) => {
     try {
         const { land_id } = req.params;
-        const { name, coordinates } = req.body;
+        const { name, coordinates, crop_type } = req.body;
 
-        const land = await Land.findByPk(land_id);
+        // First check if land exists and belongs to farmer
+        const checkResult = await userPool.query(
+            'SELECT * FROM land_parcels WHERE land_id = $1',
+            [land_id]
+        );
 
-        if (!land || land.farmer_id !== req.user.farmer_id) {
+        if (checkResult.rows.length === 0 || checkResult.rows[0].farmer_id !== req.user.farmer_id) {
             return res.status(404).json({ error: 'Land not found or access denied' });
         }
 
-        if (name) land.name = name;
-        if (coordinates) land.coordinates = coordinates;
+        // Build update query dynamically
+        const updates = [];
+        const values = [];
+        let paramIndex = 1;
 
-        await land.save();
-        return res.status(200).json(land);
+        if (name !== undefined) {
+            updates.push(`name = $${paramIndex++}`);
+            values.push(name);
+        }
+        if (coordinates !== undefined) {
+            updates.push(`coordinates = $${paramIndex++}`);
+            values.push(JSON.stringify(coordinates));
+            // Recalculate area if coordinates changed
+            const area = calculateArea(coordinates);
+            updates.push(`area = $${paramIndex++}`);
+            values.push(area);
+        }
+        if (crop_type !== undefined) {
+            updates.push(`crop_type = $${paramIndex++}`);
+            values.push(crop_type);
+        }
+
+        if (updates.length === 0) {
+            return res.status(400).json({ error: 'No fields to update' });
+        }
+
+        values.push(land_id);
+        const updateQuery = `UPDATE land_parcels SET ${updates.join(', ')} WHERE land_id = $${paramIndex} RETURNING *`;
+        
+        const result = await userPool.query(updateQuery, values);
+        return res.status(200).json(result.rows[0]);
     } catch (error) {
+        console.error('Update land error:', error);
         return res.status(500).json({ error: 'Failed to update land' });
     }
 };
@@ -78,21 +117,40 @@ exports.updateLand = async (req, res) => {
 exports.deleteLand = async (req, res) => {
     try {
         const { land_id } = req.params;
-        const land = await Land.findByPk(land_id);
+        
+        // Check if land exists and belongs to farmer
+        const checkResult = await userPool.query(
+            'SELECT * FROM land_parcels WHERE land_id = $1',
+            [land_id]
+        );
 
-        if (!land || land.farmer_id !== req.user.farmer_id) {
+        if (checkResult.rows.length === 0 || checkResult.rows[0].farmer_id !== req.user.farmer_id) {
             return res.status(404).json({ error: 'Land not found or access denied' });
         }
 
-        land.is_active = false;
-        await land.save();
+        // Soft delete
+        await userPool.query(
+            'UPDATE land_parcels SET is_active = false WHERE land_id = $1',
+            [land_id]
+        );
+        
         return res.status(204).send();
     } catch (error) {
+        console.error('Delete land error:', error);
         return res.status(500).json({ error: 'Failed to delete land' });
     }
 };
 
 function calculateArea(coordinates) {
-    // Placeholder for area calculation logic
-    return 0; // Replace with actual area calculation
+    // Simplified Shoelace formula for polygon area calculation
+    // Assumes coordinates are [lat, lng] pairs
+    if (coordinates.length < 3) return 0;
+    
+    let area = 0;
+    for (let i = 0; i < coordinates.length; i++) {
+        const j = (i + 1) % coordinates.length;
+        area += coordinates[i][0] * coordinates[j][1];
+        area -= coordinates[j][0] * coordinates[i][1];
+    }
+    return Math.abs(area / 2);
 }

@@ -4,13 +4,13 @@ const landController = require('../controllers/landController');
 const authMiddleware = require('../middleware/authMiddleware');
 
 // Route to create a new land parcel
-router.post('/', authMiddleware, landController.createLandParcel);
+router.post('/', authMiddleware, landController.createLand);
 
 // Route to get all lands for the authenticated farmer
-router.get('/', authMiddleware, landController.getAllLands);
+router.get('/', authMiddleware, landController.getLands);
 
 // Route to get specific land details
-router.get('/:land_id', authMiddleware, landController.getLandDetails);
+router.get('/:land_id', authMiddleware, landController.getLandById);
 
 // Route to update land information
 router.put('/:land_id', authMiddleware, landController.updateLand);

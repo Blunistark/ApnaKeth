@@ -1,7 +1,7 @@
 -- SQL schema for user management in PostgreSQL
 
 -- Table for storing user information
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
     user_id UUID PRIMARY KEY,
     email VARCHAR UNIQUE NOT NULL,
     password_hash VARCHAR NOT NULL,
@@ -12,7 +12,7 @@ CREATE TABLE users (
 );
 
 -- Table for storing farmer profiles
-CREATE TABLE farmer_profiles (
+CREATE TABLE IF NOT EXISTS farmer_profiles (
     farmer_id UUID PRIMARY KEY,
     user_id UUID REFERENCES users(user_id) ON DELETE CASCADE,
     location VARCHAR,
@@ -23,12 +23,11 @@ CREATE TABLE farmer_profiles (
 );
 
 -- Table for storing land parcels
-CREATE TABLE land_parcels (
+CREATE TABLE IF NOT EXISTS land_parcels (
     land_id UUID PRIMARY KEY,
     farmer_id UUID REFERENCES farmer_profiles(farmer_id) ON DELETE CASCADE,
     name VARCHAR NOT NULL,
     coordinates JSONB NOT NULL,
-    polygon_boundary GEOMETRY NOT NULL,
     area FLOAT,
     crop_type VARCHAR,
     registration_date TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
@@ -37,7 +36,7 @@ CREATE TABLE land_parcels (
 );
 
 -- Table for storing analysis requests
-CREATE TABLE analysis_requests (
+CREATE TABLE IF NOT EXISTS analysis_requests (
     request_id UUID PRIMARY KEY,
     land_id UUID REFERENCES land_parcels(land_id) ON DELETE CASCADE,
     farmer_id UUID,

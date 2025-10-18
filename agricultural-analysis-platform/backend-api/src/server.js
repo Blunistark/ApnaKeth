@@ -15,19 +15,20 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'Backend API' });
 });
 
-// Routes - will be added later
-// const authRoutes = require('./routes/auth');
-// const farmerRoutes = require('./routes/farmers');
-// const landRoutes = require('./routes/lands');
-// const analysisRoutes = require('./routes/analysis');
-// app.use('/api/auth', authRoutes);
-// app.use('/api/farmers', farmerRoutes);
-// app.use('/api/lands', landRoutes);
-// app.use('/api/analysis', analysisRoutes);
+// Routes
+const authRoutes = require('./routes/auth');
+const farmerRoutes = require('./routes/farmers');
+const landRoutes = require('./routes/lands');
+const analysisRoutes = require('./routes/analysis');
+
+app.use('/api/auth', authRoutes);
+app.use('/api/farmers', farmerRoutes);
+app.use('/api/lands', landRoutes);
+app.use('/api/analysis', analysisRoutes);
 
 // Error handling middleware
-// const errorHandler = require('./middleware/errorHandler');
-// app.use(errorHandler);
+const errorHandler = require('./middleware/errorHandler');
+app.use(errorHandler);
 
 // Database connection and server start
 const startServer = async () => {

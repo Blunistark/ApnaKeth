@@ -7,7 +7,7 @@ const authMiddleware = require('../middleware/authMiddleware');
 router.get('/:land_id/latest', authMiddleware, analysisController.getLatestAnalysis);
 
 // Get historical analysis results for a specific land
-router.get('/:land_id/history', authMiddleware, analysisController.getHistoricalAnalysis);
+router.get('/:land_id/history', authMiddleware, analysisController.getAnalysisHistory);
 
 // Get AI-generated recommendations for a specific land
 router.get('/:land_id/recommendations', authMiddleware, analysisController.getRecommendations);
