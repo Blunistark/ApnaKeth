@@ -5,7 +5,15 @@ from sqlalchemy import text
 from datetime import datetime, timedelta
 import uuid
 import json
+import logging
 from app.config import settings
+from app.services.sentinel_service import SentinelDataFetcher
+from app.services.weather_service import WeatherDataFetcher
+from app.services.soil_service import SoilDataFetcher
+
+# Setup logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
@@ -28,6 +36,13 @@ UserSession = async_sessionmaker(user_engine, class_=AsyncSession, expire_on_com
 async def startup_event():
     print(f"Data Ingestion Service started")
     print(f"Temporal DB: {settings.TEMPORAL_DB_HOST}:{settings.TEMPORAL_DB_PORT}")
+    print(f"Sentinel API Key: {'Set' if settings.SENTINEL_API_KEY else 'Not Set'}")
+    print(f"OpenWeather API Key: {'Set' if settings.OPENWEATHER_API_KEY else 'Not Set'}")
+    
+# Initialize API fetchers
+sentinel_fetcher = SentinelDataFetcher()
+weather_fetcher = WeatherDataFetcher()
+soil_fetcher = SoilDataFetcher(api_key=settings.FAO_API_KEY)
 
 @app.on_event("shutdown")
 async def shutdown_event():
@@ -39,13 +54,16 @@ async def health_check():
     return {"status": "healthy", "service": "Data Ingestion"}
 
 @app.post("/ingest/{land_id}")
-async def ingest_land_data(land_id: str):
+async def ingest_land_data(land_id: str, use_real_apis: bool = False):
     """
-    Fetch satellite, weather, and soil data for a specific land parcel
-    This simulates real data fetching from Sentinel-2, OpenWeather, and FAO APIs
+    Fetch satellite, weather, and soil data for a specific land parcel from external APIs
+    
+    Args:
+        land_id: UUID of the land parcel
+        use_real_apis: If True, fetch from real APIs. If False, use simulated data (default)
     """
     try:
-        # Verify land exists
+        # Verify land exists and get coordinates
         async with UserSession() as user_session:
             land_result = await user_session.execute(
                 text("SELECT * FROM land_parcels WHERE land_id = :land_id AND is_active = true"),
@@ -56,80 +74,220 @@ async def ingest_land_data(land_id: str):
             if not land:
                 raise HTTPException(status_code=404, detail=f"Land parcel {land_id} not found")
             
-            # Parse coordinates to get bounding box
+            # Parse coordinates
             coordinates = json.loads(land.coordinates) if isinstance(land.coordinates, str) else land.coordinates
             
-        # Simulate fetching data from external APIs
-        # In production, this would call Sentinel-2, OpenWeather, and FAO APIs
+            # Calculate bounding box from coordinates
+            lats = [coord['lat'] for coord in coordinates]
+            lngs = [coord['lng'] for coord in coordinates]
+            bbox = {
+                "latitude_min": min(lats),
+                "latitude_max": max(lats),
+                "longitude_min": min(lngs),
+                "longitude_max": max(lngs),
+                "center_lat": sum(lats) / len(lats),
+                "center_lng": sum(lngs) / len(lngs)
+            }
+            
+        # Date range for data fetch (last 30 days)
+        end_date = datetime.utcnow()
+        start_date = end_date - timedelta(days=30)
+        
+        logger.info(f"Fetching data for land {land_id}, use_real_apis={use_real_apis}")
+        
+        if use_real_apis:
+            # Fetch from real APIs
+            logger.info("Fetching NDVI data from Sentinel-2 API...")
+            try:
+                ndvi_data_list = await sentinel_fetcher.fetch_ndvi_data(
+                    land_id=land_id,
+                    coordinates=bbox,
+                    start_date=start_date.strftime("%Y-%m-%d"),
+                    end_date=end_date.strftime("%Y-%m-%d")
+                )
+                logger.info(f"Received {len(ndvi_data_list)} NDVI records from Sentinel-2")
+            except Exception as e:
+                logger.error(f"Sentinel-2 API error: {str(e)}")
+                ndvi_data_list = []
+            
+            logger.info("Fetching weather data from OpenWeather API...")
+            try:
+                weather_data_list = await weather_fetcher.fetch_weather_data(
+                    land_id=land_id,
+                    latitude=bbox["center_lat"],
+                    longitude=bbox["center_lng"],
+                    start_date=start_date.strftime("%Y-%m-%d"),
+                    end_date=end_date.strftime("%Y-%m-%d")
+                )
+                logger.info(f"Received {len(weather_data_list)} weather records from OpenWeather")
+            except Exception as e:
+                logger.error(f"OpenWeather API error: {str(e)}")
+                weather_data_list = []
+            
+            logger.info("Fetching soil data from FAO API...")
+            try:
+                soil_data = await soil_fetcher.fetch_soil_data(
+                    land_id=land_id,
+                    coordinates={"latitude": bbox["center_lat"], "longitude": bbox["center_lng"]}
+                )
+                logger.info(f"Received soil data from FAO")
+            except Exception as e:
+                logger.error(f"FAO API error: {str(e)}")
+                soil_data = {}
+                
+            # If APIs returned no data, fall back to simulated data
+            if not ndvi_data_list and not weather_data_list and not soil_data:
+                logger.warning("No data from APIs, falling back to simulated data")
+                use_real_apis = False
+        
+        # Insert data into temporal database
         async with TemporalSession() as temporal_session:
-            # Insert NDVI data (simulating Sentinel-2 response)
-            ndvi_id = str(uuid.uuid4())
-            await temporal_session.execute(
-                text("""INSERT INTO raw_ndvi_data 
-                   (id, land_id, timestamp, ndvi_value, satellite_source, metadata, created_at)
-                   VALUES (:id, :land_id, :timestamp, :ndvi, :source, :metadata, :created_at)"""),
-                {
-                    "id": ndvi_id,
-                    "land_id": land_id,
-                    "timestamp": datetime.utcnow(),
-                    "ndvi": 0.72,  # Simulated NDVI value
-                    "source": "Sentinel-2",
-                    "metadata": json.dumps({"cloud_cover": 5, "resolution": "10m", "acquisition_mode": "DESCENDING"}),
-                    "created_at": datetime.utcnow()
-                }
-            )
+            inserted_ids = {"ndvi": [], "weather": [], "soil": []}
             
-            # Insert weather data (simulating OpenWeather response)
-            weather_id = str(uuid.uuid4())
-            await temporal_session.execute(
-                text("""INSERT INTO raw_weather_data 
-                   (id, land_id, timestamp, temperature, humidity, precipitation, wind_speed, weather_source, created_at)
-                   VALUES (:id, :land_id, :timestamp, :temp, :humid, :precip, :wind, :source, :created_at)"""),
-                {
-                    "id": weather_id,
-                    "land_id": land_id,
-                    "timestamp": datetime.utcnow(),
-                    "temp": 25.5,
-                    "humid": 65.0,
-                    "precip": 0.0,
-                    "wind": 12.5,
-                    "source": "OpenWeather",
-                    "created_at": datetime.utcnow()
-                }
-            )
+            if use_real_apis and ndvi_data_list:
+                # Insert real NDVI data
+                for ndvi_record in ndvi_data_list[:5]:  # Limit to 5 most recent
+                    ndvi_id = str(uuid.uuid4())
+                    # Parse timestamp if it's a string
+                    timestamp = ndvi_record.get("timestamp", datetime.utcnow())
+                    if isinstance(timestamp, str):
+                        timestamp = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+                    
+                    await temporal_session.execute(
+                        text("""INSERT INTO raw_ndvi_data 
+                           (id, land_id, timestamp, ndvi_value, satellite_source, metadata, created_at)
+                           VALUES (:id, :land_id, :timestamp, :ndvi, :source, :metadata, :created_at)"""),
+                        {
+                            "id": ndvi_id,
+                            "land_id": land_id,
+                            "timestamp": timestamp,
+                            "ndvi": ndvi_record.get("ndvi_value", 0.7),
+                            "source": "Sentinel-2",
+                            "metadata": json.dumps(ndvi_record.get("metadata", {})),
+                            "created_at": datetime.utcnow()
+                        }
+                    )
+                    inserted_ids["ndvi"].append(ndvi_id)
+            else:
+                # Insert simulated NDVI data
+                ndvi_id = str(uuid.uuid4())
+                await temporal_session.execute(
+                    text("""INSERT INTO raw_ndvi_data 
+                       (id, land_id, timestamp, ndvi_value, satellite_source, metadata, created_at)
+                       VALUES (:id, :land_id, :timestamp, :ndvi, :source, :metadata, :created_at)"""),
+                    {
+                        "id": ndvi_id,
+                        "land_id": land_id,
+                        "timestamp": datetime.utcnow(),
+                        "ndvi": 0.72,  # Simulated healthy vegetation
+                        "source": "Sentinel-2",
+                        "metadata": json.dumps({"cloud_cover": 5, "resolution": "10m", "simulated": True}),
+                        "created_at": datetime.utcnow()
+                    }
+                )
+                inserted_ids["ndvi"].append(ndvi_id)
             
-            # Insert soil data (simulating FAO response)
-            soil_id = str(uuid.uuid4())
-            await temporal_session.execute(
-                text("""INSERT INTO raw_soil_data 
-                   (id, land_id, timestamp, ph_level, moisture_content, organic_matter, nitrogen, phosphorus, potassium, soil_source, created_at)
-                   VALUES (:id, :land_id, :timestamp, :ph, :moisture, :organic, :n, :p, :k, :source, :created_at)"""),
-                {
-                    "id": soil_id,
-                    "land_id": land_id,
-                    "timestamp": datetime.utcnow(),
-                    "ph": 6.8,
-                    "moisture": 35.5,
-                    "organic": 3.2,
-                    "n": 45.0,
-                    "p": 28.0,
-                    "k": 180.0,
-                    "source": "FAO",
-                    "created_at": datetime.utcnow()
-                }
-            )
+            if use_real_apis and weather_data_list:
+                # Insert real weather data
+                for weather_record in weather_data_list[:5]:
+                    weather_id = str(uuid.uuid4())
+                    await temporal_session.execute(
+                        text("""INSERT INTO raw_weather_data 
+                           (id, land_id, timestamp, temperature, humidity, precipitation, wind_speed, weather_source, created_at)
+                           VALUES (:id, :land_id, :timestamp, :temp, :humid, :precip, :wind, :source, :created_at)"""),
+                        {
+                            "id": weather_id,
+                            "land_id": land_id,
+                            "timestamp": datetime.fromisoformat(weather_record["timestamp"]),
+                            "temp": weather_record["temperature"],
+                            "humid": weather_record["humidity"],
+                            "precip": weather_record["rainfall"],
+                            "wind": weather_record["wind_speed"],
+                            "source": "OpenWeather",
+                            "created_at": datetime.utcnow()
+                        }
+                    )
+                    inserted_ids["weather"].append(weather_id)
+            else:
+                # Insert simulated weather data
+                weather_id = str(uuid.uuid4())
+                await temporal_session.execute(
+                    text("""INSERT INTO raw_weather_data 
+                       (id, land_id, timestamp, temperature, humidity, precipitation, wind_speed, weather_source, created_at)
+                       VALUES (:id, :land_id, :timestamp, :temp, :humid, :precip, :wind, :source, :created_at)"""),
+                    {
+                        "id": weather_id,
+                        "land_id": land_id,
+                        "timestamp": datetime.utcnow(),
+                        "temp": 25.5,
+                        "humid": 65.0,
+                        "precip": 0.0,
+                        "wind": 12.5,
+                        "source": "OpenWeather",
+                        "created_at": datetime.utcnow()
+                    }
+                )
+                inserted_ids["weather"].append(weather_id)
+            
+            if use_real_apis and soil_data:
+                # Insert real soil data
+                soil_id = str(uuid.uuid4())
+                await temporal_session.execute(
+                    text("""INSERT INTO raw_soil_data 
+                       (id, land_id, timestamp, ph_level, moisture_content, organic_matter, nitrogen, phosphorus, potassium, soil_source, created_at)
+                       VALUES (:id, :land_id, :timestamp, :ph, :moisture, :organic, :n, :p, :k, :source, :created_at)"""),
+                    {
+                        "id": soil_id,
+                        "land_id": land_id,
+                        "timestamp": datetime.utcnow(),
+                        "ph": soil_data.get("ph_level", 7.0),
+                        "moisture": soil_data.get("moisture_content", 30.0),
+                        "organic": soil_data.get("organic_matter", 3.0),
+                        "n": soil_data.get("nitrogen", 50.0),
+                        "p": soil_data.get("phosphorus", 30.0),
+                        "k": soil_data.get("potassium", 200.0),
+                        "source": "FAO",
+                        "created_at": datetime.utcnow()
+                    }
+                )
+                inserted_ids["soil"].append(soil_id)
+            else:
+                # Insert simulated soil data
+                soil_id = str(uuid.uuid4())
+                await temporal_session.execute(
+                    text("""INSERT INTO raw_soil_data 
+                       (id, land_id, timestamp, ph_level, moisture_content, organic_matter, nitrogen, phosphorus, potassium, soil_source, created_at)
+                       VALUES (:id, :land_id, :timestamp, :ph, :moisture, :organic, :n, :p, :k, :source, :created_at)"""),
+                    {
+                        "id": soil_id,
+                        "land_id": land_id,
+                        "timestamp": datetime.utcnow(),
+                        "ph": 6.8,
+                        "moisture": 35.5,
+                        "organic": 3.2,
+                        "n": 45.0,
+                        "p": 28.0,
+                        "k": 180.0,
+                        "source": "FAO",
+                        "created_at": datetime.utcnow()
+                    }
+                )
+                inserted_ids["soil"].append(soil_id)
             
             await temporal_session.commit()
             
         return {
             "status": "success",
             "land_id": land_id,
-            "message": "Successfully ingested satellite, weather, and soil data",
+            "data_source": "real_apis" if use_real_apis else "simulated",
+            "message": f"Successfully ingested {'real' if use_real_apis else 'simulated'} satellite, weather, and soil data",
             "data_inserted": {
-                "ndvi_id": ndvi_id,
-                "weather_id": weather_id,
-                "soil_id": soil_id
+                "ndvi_count": len(inserted_ids["ndvi"]),
+                "weather_count": len(inserted_ids["weather"]),
+                "soil_count": len(inserted_ids["soil"]),
+                "ids": inserted_ids
             },
+            "bbox": bbox,
             "timestamp": datetime.utcnow().isoformat()
         }
         

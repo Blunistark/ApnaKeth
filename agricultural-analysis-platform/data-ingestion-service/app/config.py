@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     USER_DB_USER: str = "postgres"
     USER_DB_PASSWORD: str = "user_pass_2024"
 
-    SENTINEL_API_KEY: str = "a38c1ef2-8a40-40c5-ad9e-112156bcafba:PLAKd40777f610884dbcb14c5f5d6f59dee0"
+    SENTINEL_API_KEY: str = "4887d1f2-f0f5-4bbc-9a4b-37f96fc806f7:WpjUbjTHGdUAPYodbNhZzbrXQ4qaYz6R"
     OPENWEATHER_API_KEY: str = "f24c31f23349e03a309bc5abdfc347b3"
     FAO_API_KEY: str = "not_required"
 
