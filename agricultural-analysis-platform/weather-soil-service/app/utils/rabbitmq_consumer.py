@@ -1,49 +1,162 @@
-from pika import BlockingConnection, ConnectionParameters, BasicProperties
-import json
-import os
 import asyncio
-from aio_pika import connect, IncomingMessage
+import json
+import logging
+import threading
+from typing import Callable, Any
+import pika
+from pika.adapters.blocking_connection import BlockingChannel
+
+logger = logging.getLogger(__name__)
 
 class RabbitMQConsumer:
-    def __init__(self):
-        self.connection = None
-        self.channel = None
-        self.queue_name = 'weather_soil_analysis_queue'
-
-    async def connect(self):
-        self.connection = await connect(
-            host=os.getenv('RABBITMQ_HOST'),
-            login=os.getenv('RABBITMQ_USER'),
-            password=os.getenv('RABBITMQ_PASSWORD')
-        )
-        self.channel = await self.connection.channel()
-        await self.channel.set_qos(prefetch_count=1)
-        await self.channel.default_exchange
-
-    async def consume(self):
-        await self.connect()
-        queue = await self.channel.declare_queue(self.queue_name, durable=True)
-
-        async with queue:
-            async for message in queue:
-                await self.on_message(message)
-
-    async def on_message(self, message: IncomingMessage):
-        async with message.process():
-            data = json.loads(message.body)
-            await self.process_data(data)
-
-    async def process_data(self, data):
-        # Implement the logic to process the incoming data
-        print(f"Processing data: {data}")
-
-    async def close(self):
-        await self.connection.close()
-
-if __name__ == "__main__":
-    consumer = RabbitMQConsumer()
-    loop = asyncio.get_event_loop()
-    try:
-        loop.run_until_complete(consumer.consume())
-    except KeyboardInterrupt:
-        loop.run_until_complete(consumer.close())
+    """
+    RabbitMQ consumer for Weather-Soil Analysis service.
+    Listens for new_data_available events and triggers land analysis.
+    """
+    
+    def __init__(self, host: str, port: int, user: str, password: str, callback: Callable):
+        self.host = host
+        self.port = port
+        self.user = user
+        self.password = password
+        self.callback = callback
+        self.connection: Any = None
+        self.channel: Any = None
+        self.exchange_name = "data_ingestion"
+        self.queue_name = "weather_soil_analysis_queue"
+        self.routing_keys = ["data.new.all", "data.new.weather", "data.new.soil"]  # Listen for weather and soil data
+        self.consumer_thread: Any = None
+        self.should_stop = False
+    
+    def connect(self):
+        """Establish connection to RabbitMQ"""
+        try:
+            credentials = pika.PlainCredentials(self.user, self.password)
+            parameters = pika.ConnectionParameters(
+                host=self.host,
+                port=self.port,
+                credentials=credentials,
+                heartbeat=600,
+                blocked_connection_timeout=300
+            )
+            
+            self.connection = pika.BlockingConnection(parameters)
+            self.channel = self.connection.channel()
+            
+            # Declare exchange (idempotent)
+            self.channel.exchange_declare(
+                exchange=self.exchange_name,
+                exchange_type='topic',
+                durable=True
+            )
+            
+            # Declare queue for this service
+            self.channel.queue_declare(queue=self.queue_name, durable=True)
+            
+            # Bind queue to exchange with routing keys
+            for routing_key in self.routing_keys:
+                self.channel.queue_bind(
+                    exchange=self.exchange_name,
+                    queue=self.queue_name,
+                    routing_key=routing_key
+                )
+            
+            # Set QoS to process one message at a time
+            self.channel.basic_qos(prefetch_count=1)
+            
+            logger.info(f"✓ Weather-Soil Consumer connected to RabbitMQ at {self.host}:{self.port}")
+            logger.info(f"✓ Listening on queue '{self.queue_name}' for routing keys: {self.routing_keys}")
+            
+        except Exception as e:
+            logger.error(f"✗ Failed to connect to RabbitMQ: {e}")
+            raise
+    
+    def _message_callback(self, ch: BlockingChannel, method: Any, properties: Any, body: bytes):
+        """Handle incoming messages"""
+        try:
+            message = json.loads(body)
+            logger.info(f"Received message: {message}")
+            
+            if message.get('event') == 'new_data_available':
+                land_id = message.get('land_id')
+                data_types = message.get('data_types', [])
+                
+                # Only process if weather or soil data is available
+                if any(dt in data_types for dt in ['weather', 'soil', 'all']):
+                    logger.info(f"Triggering Weather-Soil analysis for land_id: {land_id}")
+                    
+                    # Call the async callback in a new event loop
+                    try:
+                        # Run async callback in sync context
+                        asyncio.run(self.callback(land_id))
+                        
+                        # Acknowledge message only after successful processing
+                        ch.basic_ack(delivery_tag=method.delivery_tag)
+                        logger.info(f"✓ Successfully processed and acknowledged message for land {land_id}")
+                        
+                    except Exception as e:
+                        logger.error(f"✗ Error processing land {land_id}: {e}")
+                        # Reject and requeue message on failure
+                        ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+                else:
+                    # Acknowledge message without processing
+                    ch.basic_ack(delivery_tag=method.delivery_tag)
+                    logger.info(f"Skipped message - no weather/soil data available")
+            else:
+                # Unknown event type, acknowledge to remove from queue
+                ch.basic_ack(delivery_tag=method.delivery_tag)
+                logger.warning(f"Unknown event type: {message.get('event')}")
+                
+        except json.JSONDecodeError as e:
+            logger.error(f"✗ Failed to decode message: {e}")
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+        except Exception as e:
+            logger.error(f"✗ Unexpected error in message callback: {e}")
+            ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+    
+    def start_consuming(self):
+        """Start consuming messages (blocking call)"""
+        try:
+            logger.info("Starting message consumption...")
+            self.channel.basic_consume(
+                queue=self.queue_name,
+                on_message_callback=self._message_callback,
+                auto_ack=False
+            )
+            
+            logger.info("✓ Weather-Soil Consumer is now listening for messages.")
+            self.channel.start_consuming()
+            
+        except KeyboardInterrupt:
+            logger.info("Consumer interrupted by user")
+            self.stop()
+        except Exception as e:
+            logger.error(f"✗ Error during message consumption: {e}")
+            raise
+    
+    def start_in_background(self):
+        """Start consumer in a background thread"""
+        def run_consumer():
+            try:
+                self.connect()
+                self.start_consuming()
+            except Exception as e:
+                logger.error(f"Consumer thread error: {e}")
+        
+        self.consumer_thread = threading.Thread(target=run_consumer, daemon=True)
+        self.consumer_thread.start()
+        logger.info("✓ RabbitMQ consumer started in background thread")
+    
+    def stop(self):
+        """Stop consuming and close connection"""
+        try:
+            if self.channel and self.channel.is_open:
+                self.channel.stop_consuming()
+            
+            if self.connection and self.connection.is_open:
+                self.connection.close()
+            
+            logger.info("✓ RabbitMQ consumer stopped")
+            
+        except Exception as e:
+            logger.error(f"Error stopping consumer: {e}")

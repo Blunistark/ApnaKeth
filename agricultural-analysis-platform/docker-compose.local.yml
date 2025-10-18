@@ -1,0 +1,157 @@
+version: '3.8'
+
+# Hybrid setup: Only DBs, RabbitMQ, and Backend API in Docker
+# ML analysis services run locally for development
+
+services:
+  temporal-db:
+    image: timescale/timescaledb:latest-pg15
+    container_name: temporal-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD}
+      POSTGRES_DB: temporal_data
+    volumes:
+      - temporal_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    ports:
+      - "5435:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  analyzed-db:
+    image: postgres:15
+    container_name: analyzed-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ANALYZED_DB_PASSWORD}
+      POSTGRES_DB: analyzed_results
+    volumes:
+      - analyzed_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  user-db:
+    image: postgres:15
+    container_name: user-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${USER_DB_PASSWORD}
+      POSTGRES_DB: user_management
+    volumes:
+      - user_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    ports:
+      - "5434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    networks:
+      - agri-network
+    ports:
+      - "5672:5672"   # AMQP port
+      - "15672:15672" # Management UI
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  backend-api:
+    build:
+      context: ./backend-api
+      dockerfile: Dockerfile
+    container_name: backend-api
+    depends_on:
+      user-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    ports:
+      - "3000:3000"
+    environment:
+      - USER_DB_HOST=user-db
+      - USER_DB_PORT=5432
+      - USER_DB_NAME=user_management
+      - USER_DB_USER=postgres
+      - USER_DB_PASSWORD=${USER_DB_PASSWORD}
+      - ANALYZED_DB_HOST=analyzed-db
+      - ANALYZED_DB_PORT=5432
+      - ANALYZED_DB_NAME=analyzed_results
+      - ANALYZED_DB_USER=postgres
+      - ANALYZED_DB_PASSWORD=${ANALYZED_DB_PASSWORD}
+      - JWT_SECRET=${JWT_SECRET}
+      - NODE_ENV=development
+      - PORT=3000
+    restart: unless-stopped
+
+  # Optional: Data ingestion service can also run in Docker
+  data-ingestion:
+    build:
+      context: ./data-ingestion-service
+      dockerfile: Dockerfile
+    container_name: data-ingestion
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      user-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - agri-network
+    ports:
+      - "8001:8001"
+    environment:
+      - TEMPORAL_DB_HOST=temporal-db
+      - TEMPORAL_DB_PORT=5432
+      - TEMPORAL_DB_NAME=temporal_data
+      - TEMPORAL_DB_USER=postgres
+      - TEMPORAL_DB_PASSWORD=${TEMPORAL_DB_PASSWORD}
+      - USER_DB_HOST=user-db
+      - USER_DB_PORT=5432
+      - USER_DB_NAME=user_management
+      - USER_DB_USER=postgres
+      - USER_DB_PASSWORD=${USER_DB_PASSWORD}
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - SENTINEL_API_KEY=${SENTINEL_API_KEY}
+    restart: unless-stopped
+
+networks:
+  agri-network:
+    driver: bridge
+
+volumes:
+  temporal_data:
+  analyzed_data:
+  user_data:

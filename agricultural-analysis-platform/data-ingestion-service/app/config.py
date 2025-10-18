@@ -19,6 +19,8 @@ class Settings(BaseSettings):
 
     RABBITMQ_HOST: str = "localhost"
     RABBITMQ_PORT: int = 5672
+    RABBITMQ_USER: str = "guest"
+    RABBITMQ_PASSWORD: str = "guest"
 
     @property
     def database_url(self) -> str:

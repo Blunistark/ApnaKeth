@@ -10,6 +10,7 @@ from app.config import settings
 from app.services.sentinel_service import SentinelDataFetcher
 from app.services.weather_service import WeatherDataFetcher
 from app.services.soil_service import SoilDataFetcher
+from app.utils.rabbitmq import RabbitMQManager
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -34,19 +35,44 @@ UserSession = async_sessionmaker(user_engine, class_=AsyncSession, expire_on_com
 
 @app.on_event("startup")
 async def startup_event():
+    global rabbitmq_manager
+    
     print(f"Data Ingestion Service started")
     print(f"Temporal DB: {settings.TEMPORAL_DB_HOST}:{settings.TEMPORAL_DB_PORT}")
     print(f"Sentinel API Key: {'Set ✓' if settings.SENTINEL_API_KEY else 'Not Set ✗'}")
     print(f"Weather API: Open-Meteo (FREE, no key required) ✓")
     print(f"Soil API: SoilGrids (FREE, no key required) ✓")
     
+    # Initialize RabbitMQ connection
+    try:
+        print(f"Connecting to RabbitMQ at {settings.RABBITMQ_HOST}:{settings.RABBITMQ_PORT}...")
+        rabbitmq_manager = RabbitMQManager(
+            host=settings.RABBITMQ_HOST,
+            port=settings.RABBITMQ_PORT,
+            user=settings.RABBITMQ_USER,
+            password=settings.RABBITMQ_PASSWORD
+        )
+        rabbitmq_manager.connect()
+        print("✓ RabbitMQ connection established")
+    except Exception as e:
+        print(f"⚠ Warning: Could not connect to RabbitMQ: {e}")
+        print("Service will continue without event publishing")
+    
 # Initialize API fetchers with credentials from settings
 sentinel_fetcher = SentinelDataFetcher(api_key=settings.SENTINEL_API_KEY)
 weather_fetcher = WeatherDataFetcher(api_key=settings.OPENWEATHER_API_KEY)
 soil_fetcher = SoilDataFetcher(api_key=settings.FAO_API_KEY)
 
+# Initialize RabbitMQ Manager
+rabbitmq_manager = None
+
 @app.on_event("shutdown")
 async def shutdown_event():
+    global rabbitmq_manager
+    
+    if rabbitmq_manager:
+        rabbitmq_manager.close()
+    
     await temporal_engine.dispose()
     await user_engine.dispose()
 
@@ -268,6 +294,33 @@ async def ingest_land_data(land_id: str, use_real_apis: bool = False):
                 inserted_ids["soil"].append(soil_id)
             
             await temporal_session.commit()
+            
+        # Publish RabbitMQ event to trigger ML analysis
+        if rabbitmq_manager:
+            try:
+                data_types = []
+                if inserted_ids["ndvi"]:
+                    data_types.append("ndvi")
+                if inserted_ids["weather"]:
+                    data_types.append("weather")
+                if inserted_ids["soil"]:
+                    data_types.append("soil")
+                
+                message = {
+                    "event": "new_data_available",
+                    "land_id": land_id,
+                    "timestamp": datetime.utcnow().isoformat(),
+                    "data_types": data_types,
+                    "source": "real_apis" if use_real_apis else "simulated"
+                }
+                
+                # Publish with routing key 'data.new.all' to notify all ML services
+                rabbitmq_manager.publish(routing_key="data.new.all", message=message)
+                logger.info(f"✓ Published event for land {land_id} to RabbitMQ")
+                
+            except Exception as e:
+                logger.error(f"⚠ Failed to publish RabbitMQ event: {e}")
+                # Don't fail the request if RabbitMQ publishing fails
             
         return {
             "status": "success",
