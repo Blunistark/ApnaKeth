@@ -1,0 +1,22 @@
+# ML Model Training Dependencies
+
+# Core ML frameworks
+scikit-learn==1.3.2
+numpy==1.24.3
+pandas==2.0.3
+
+# Deep Learning
+tensorflow==2.15.0
+torch==2.1.2
+torchvision==0.16.2
+
+# Utilities
+joblib==1.3.2
+matplotlib==3.8.2
+seaborn==0.13.0
+
+# Progress tracking
+tqdm==4.66.1
+
+# Model evaluation
+scikit-metrics==0.1.0

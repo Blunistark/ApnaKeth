@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     USER_DB_PASSWORD: str = "user_pass_2024"
 
     SENTINEL_API_KEY: str = "4887d1f2-f0f5-4bbc-9a4b-37f96fc806f7:WpjUbjTHGdUAPYodbNhZzbrXQ4qaYz6R"
-    OPENWEATHER_API_KEY: str = "f24c31f23349e03a309bc5abdfc347b3"
+    OPENWEATHER_API_KEY: str = "not_required"  # Using Open-Meteo (free, no key needed)
     FAO_API_KEY: str = "not_required"
 
     RABBITMQ_HOST: str = "localhost"

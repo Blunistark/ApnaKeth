@@ -5,7 +5,10 @@ from sqlalchemy import text
 from datetime import datetime
 import uuid
 import json
+from pathlib import Path
 from .config import Settings
+from .models.hvsi_model import HVSIModel
+from .models.envi_model import ENVIModel
 
 app = FastAPI()
 
@@ -26,12 +29,37 @@ analyzed_engine = create_async_engine(settings.analyzed_database_url, echo=True)
 TemporalSession = async_sessionmaker(temporal_engine, class_=AsyncSession, expire_on_commit=False)
 AnalyzedSession = async_sessionmaker(analyzed_engine, class_=AsyncSession, expire_on_commit=False)
 
+# ML Models - will be loaded at startup
+hvsi_model = None
+envi_model = None
+
 @app.on_event("startup")
 async def startup_event():
+    global hvsi_model, envi_model
+    
+    # Load HVSI model
+    hvsi_model_path = Path(__file__).parent.parent / "trained_models" / "hvsi_model.h5"
+    print(f"Loading HVSI model from {hvsi_model_path}...")
+    try:
+        hvsi_model = HVSIModel(str(hvsi_model_path))
+        print("✓ HVSI model loaded successfully")
+    except Exception as e:
+        print(f"✗ Error loading HVSI model: {e}")
+        raise
+    
+    # Load ENVI model
+    envi_model_path = Path(__file__).parent.parent / "trained_models" / "envi_model.pth"
+    print(f"Loading ENVI model from {envi_model_path}...")
+    try:
+        envi_model = ENVIModel(str(envi_model_path))
+        print("✓ ENVI model loaded successfully")
+    except Exception as e:
+        print(f"✗ Error loading ENVI model: {e}")
+        raise
+    
     print(f"HVSI-ENVI Service started")
     print(f"Temporal DB: {settings.TEMPORAL_DB_HOST}:{settings.TEMPORAL_DB_PORT}")
     print(f"Analyzed DB: {settings.ANALYZED_DB_HOST}:{settings.ANALYZED_DB_PORT}")
-    # Initialize models and RabbitMQ consumer here
 
 @app.on_event("shutdown")
 async def shutdown_event():
@@ -40,7 +68,18 @@ async def shutdown_event():
 
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy", "service": "HVSI-ENVI Analysis"}
+    hvsi_loaded = hvsi_model is not None
+    envi_loaded = envi_model is not None
+    all_loaded = hvsi_loaded and envi_loaded
+    
+    return {
+        "status": "healthy" if all_loaded else "degraded",
+        "service": "HVSI-ENVI Analysis",
+        "models": {
+            "hvsi_loaded": hvsi_loaded,
+            "envi_loaded": envi_loaded
+        }
+    }
 
 @app.get("/")
 async def root():

@@ -36,12 +36,13 @@ UserSession = async_sessionmaker(user_engine, class_=AsyncSession, expire_on_com
 async def startup_event():
     print(f"Data Ingestion Service started")
     print(f"Temporal DB: {settings.TEMPORAL_DB_HOST}:{settings.TEMPORAL_DB_PORT}")
-    print(f"Sentinel API Key: {'Set' if settings.SENTINEL_API_KEY else 'Not Set'}")
-    print(f"OpenWeather API Key: {'Set' if settings.OPENWEATHER_API_KEY else 'Not Set'}")
+    print(f"Sentinel API Key: {'Set ✓' if settings.SENTINEL_API_KEY else 'Not Set ✗'}")
+    print(f"Weather API: Open-Meteo (FREE, no key required) ✓")
+    print(f"Soil API: SoilGrids (FREE, no key required) ✓")
     
-# Initialize API fetchers
-sentinel_fetcher = SentinelDataFetcher()
-weather_fetcher = WeatherDataFetcher()
+# Initialize API fetchers with credentials from settings
+sentinel_fetcher = SentinelDataFetcher(api_key=settings.SENTINEL_API_KEY)
+weather_fetcher = WeatherDataFetcher(api_key=settings.OPENWEATHER_API_KEY)
 soil_fetcher = SoilDataFetcher(api_key=settings.FAO_API_KEY)
 
 @app.on_event("shutdown")
@@ -96,49 +97,32 @@ async def ingest_land_data(land_id: str, use_real_apis: bool = False):
         logger.info(f"Fetching data for land {land_id}, use_real_apis={use_real_apis}")
         
         if use_real_apis:
-            # Fetch from real APIs
+            # Fetch from real APIs - NO FALLBACK, will raise exceptions on failure
             logger.info("Fetching NDVI data from Sentinel-2 API...")
-            try:
-                ndvi_data_list = await sentinel_fetcher.fetch_ndvi_data(
-                    land_id=land_id,
-                    coordinates=bbox,
-                    start_date=start_date.strftime("%Y-%m-%d"),
-                    end_date=end_date.strftime("%Y-%m-%d")
-                )
-                logger.info(f"Received {len(ndvi_data_list)} NDVI records from Sentinel-2")
-            except Exception as e:
-                logger.error(f"Sentinel-2 API error: {str(e)}")
-                ndvi_data_list = []
+            ndvi_data_list = await sentinel_fetcher.fetch_ndvi_data(
+                land_id=land_id,
+                coordinates=bbox,
+                start_date=start_date.strftime("%Y-%m-%d"),
+                end_date=end_date.strftime("%Y-%m-%d")
+            )
+            logger.info(f"Received {len(ndvi_data_list)} NDVI records from Sentinel-2")
             
             logger.info("Fetching weather data from OpenWeather API...")
-            try:
-                weather_data_list = await weather_fetcher.fetch_weather_data(
-                    land_id=land_id,
-                    latitude=bbox["center_lat"],
-                    longitude=bbox["center_lng"],
-                    start_date=start_date.strftime("%Y-%m-%d"),
-                    end_date=end_date.strftime("%Y-%m-%d")
-                )
-                logger.info(f"Received {len(weather_data_list)} weather records from OpenWeather")
-            except Exception as e:
-                logger.error(f"OpenWeather API error: {str(e)}")
-                weather_data_list = []
+            weather_data_list = await weather_fetcher.fetch_weather_data(
+                land_id=land_id,
+                latitude=bbox["center_lat"],
+                longitude=bbox["center_lng"],
+                start_date=start_date.strftime("%Y-%m-%d"),
+                end_date=end_date.strftime("%Y-%m-%d")
+            )
+            logger.info(f"Received {len(weather_data_list)} weather records from OpenWeather")
             
             logger.info("Fetching soil data from FAO API...")
-            try:
-                soil_data = await soil_fetcher.fetch_soil_data(
-                    land_id=land_id,
-                    coordinates={"latitude": bbox["center_lat"], "longitude": bbox["center_lng"]}
-                )
-                logger.info(f"Received soil data from FAO")
-            except Exception as e:
-                logger.error(f"FAO API error: {str(e)}")
-                soil_data = {}
-                
-            # If APIs returned no data, fall back to simulated data
-            if not ndvi_data_list and not weather_data_list and not soil_data:
-                logger.warning("No data from APIs, falling back to simulated data")
-                use_real_apis = False
+            soil_data = await soil_fetcher.fetch_soil_data(
+                land_id=land_id,
+                coordinates={"latitude": bbox["center_lat"], "longitude": bbox["center_lng"]}
+            )
+            logger.info(f"Received soil data from FAO")
         
         # Insert data into temporal database
         async with TemporalSession() as temporal_session:
@@ -188,9 +172,18 @@ async def ingest_land_data(land_id: str, use_real_apis: bool = False):
                 inserted_ids["ndvi"].append(ndvi_id)
             
             if use_real_apis and weather_data_list:
-                # Insert real weather data
-                for weather_record in weather_data_list[:5]:
+                # Insert real weather data from Open-Meteo
+                for weather_record in weather_data_list:
                     weather_id = str(uuid.uuid4())
+                    
+                    # Parse timestamp if it's a string (Open-Meteo returns YYYY-MM-DD)
+                    timestamp = weather_record.get("timestamp")
+                    if isinstance(timestamp, str):
+                        # Add time component if just a date
+                        if 'T' not in timestamp:
+                            timestamp = f"{timestamp}T12:00:00"
+                        timestamp = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+                    
                     await temporal_session.execute(
                         text("""INSERT INTO raw_weather_data 
                            (id, land_id, timestamp, temperature, humidity, precipitation, wind_speed, weather_source, created_at)
@@ -198,12 +191,12 @@ async def ingest_land_data(land_id: str, use_real_apis: bool = False):
                         {
                             "id": weather_id,
                             "land_id": land_id,
-                            "timestamp": datetime.fromisoformat(weather_record["timestamp"]),
-                            "temp": weather_record["temperature"],
-                            "humid": weather_record["humidity"],
-                            "precip": weather_record["rainfall"],
-                            "wind": weather_record["wind_speed"],
-                            "source": "OpenWeather",
+                            "timestamp": timestamp,
+                            "temp": weather_record.get("temperature"),
+                            "humid": weather_record.get("humidity"),
+                            "precip": weather_record.get("rainfall", 0),
+                            "wind": weather_record.get("wind_speed"),
+                            "source": weather_record.get("source", "Open-Meteo"),
                             "created_at": datetime.utcnow()
                         }
                     )

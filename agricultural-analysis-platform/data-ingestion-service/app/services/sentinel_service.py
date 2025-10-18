@@ -7,8 +7,9 @@ import base64
 import numpy as np
 
 class SentinelDataFetcher:
-    def __init__(self):
-        self.api_key = os.getenv("SENTINEL_API_KEY")  # Format: client_id:client_secret
+    def __init__(self, api_key: Optional[str] = None):
+        # Accept API key as parameter or fall back to environment variable
+        self.api_key = api_key or os.getenv("SENTINEL_API_KEY")
         self.oauth_url = "https://services.sentinel-hub.com/oauth/token"
         self.base_url = "https://services.sentinel-hub.com/api/v1/process"
         self.access_token: Optional[str] = None
@@ -26,6 +27,11 @@ class SentinelDataFetcher:
         
         # Request new token
         try:
+            # Check if API key is set
+            if not self.api_key:
+                self.logger.error("SENTINEL_API_KEY is not set")
+                raise ValueError("API key not configured")
+            
             # Parse client_id and client_secret
             if ':' in self.api_key:
                 client_id, client_secret = self.api_key.split(':', 1)
@@ -67,50 +73,55 @@ class SentinelDataFetcher:
         """
         Fetch NDVI data from Sentinel-2 satellite
         Returns list of NDVI measurements with timestamps
+        Raises exceptions if API calls fail - NO FALLBACK to simulated data
         """
+        if not self.api_key:
+            raise ValueError(
+                "Sentinel Hub API key is not configured. "
+                "Get credentials from https://www.sentinel-hub.com/ and set SENTINEL_API_KEY=client_id:client_secret"
+            )
+        
         # Get access token
         try:
             access_token = await self.get_access_token()
         except Exception as e:
             self.logger.error(f"Failed to authenticate with Sentinel Hub: {str(e)}")
-            # Fall back to simulated data
-            start = datetime.strptime(start_date, "%Y-%m-%d")
-            return [{
-                "land_id": land_id,
-                "timestamp": start,
-                "ndvi_value": 0.72,
-                "metadata": {
-                    "satellite": "Sentinel-2",
-                    "cloud_cover": 5.0,
-                    "resolution": "10m",
-                    "simulated": True,
-                    "reason": f"Authentication failed: {str(e)}"
-                }
-            }]
+            raise ValueError(
+                f"Sentinel Hub authentication failed: {str(e)}. "
+                f"Verify your API key format is 'client_id:client_secret' and credentials are valid."
+            )
+        
+        # Convert dates to ISO-8601 format with time (required by Sentinel Hub API)
+        # If dates are already in format YYYY-MM-DD, add time component
+        if 'T' not in start_date:
+            start_date_iso = f"{start_date}T00:00:00Z"
+        else:
+            start_date_iso = start_date
+            
+        if 'T' not in end_date:
+            end_date_iso = f"{end_date}T23:59:59Z"
+        else:
+            end_date_iso = end_date
         
         payload = {
             "input": {
                 "bounds": {
-                    "geometry": {
-                        "type": "Polygon",
-                        "coordinates": [[
-                            [coordinates["longitude_min"], coordinates["latitude_min"]],
-                            [coordinates["longitude_min"], coordinates["latitude_max"]],
-                            [coordinates["longitude_max"], coordinates["latitude_max"]],
-                            [coordinates["longitude_max"], coordinates["latitude_min"]],
-                            [coordinates["longitude_min"], coordinates["latitude_min"]]
-                        ]]
-                    },
+                    "bbox": [
+                        coordinates["longitude_min"],
+                        coordinates["latitude_min"],
+                        coordinates["longitude_max"],
+                        coordinates["latitude_max"]
+                    ],
                     "properties": {
-                        "crs": "EPSG:4326"
+                        "crs": "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
                     }
                 },
                 "data": [{
                     "type": "sentinel-2-l1c",
                     "dataFilter": {
                         "timeRange": {
-                            "from": start_date,
-                            "to": end_date
+                            "from": start_date_iso,
+                            "to": end_date_iso
                         },
                         "maxCloudCoverage": 20
                     }
@@ -188,39 +199,26 @@ class SentinelDataFetcher:
                 return ndvi_records
                 
         except httpx.HTTPStatusError as e:
-            self.logger.error(f"HTTP error occurred: {e.response.status_code} - {e.response.text}")
-            self.logger.warning("Falling back to simulated NDVI data due to API error")
+            error_text = e.response.text
+            self.logger.error(f"Sentinel Hub API error: {e.response.status_code} - {error_text}")
             
-            # Fallback: generate simulated data
-            start = datetime.strptime(start_date, "%Y-%m-%d")
-            return [{
-                "land_id": land_id,
-                "timestamp": start,  # datetime object
-                "ndvi_value": 0.72,
-                "metadata": {
-                    "satellite": "Sentinel-2",
-                    "cloud_cover": 5.0,
-                    "resolution": "10m",
-                    "simulated": True,
-                    "reason": f"API error: {e.response.status_code}"
-                }
-            }]
+            # Provide specific error messages
+            if e.response.status_code == 400:
+                raise ValueError(
+                    f"Sentinel Hub API bad request (400): {error_text}. "
+                    f"Check your request parameters (dates, coordinates, etc.)"
+                )
+            elif e.response.status_code == 401:
+                raise ValueError(
+                    f"Sentinel Hub authentication failed (401). "
+                    f"Your credentials may be invalid or expired. "
+                    f"Verify your client_id and client_secret at https://www.sentinel-hub.com/"
+                )
+            elif e.response.status_code == 429:
+                raise ValueError("Sentinel Hub API rate limit exceeded. Please try again later.")
+            else:
+                raise ValueError(f"Sentinel Hub API error ({e.response.status_code}): {error_text}")
             
         except Exception as e:
-            self.logger.error(f"An error occurred while fetching NDVI data: {str(e)}")
-            self.logger.warning("Falling back to simulated NDVI data due to unexpected error")
-            
-            # Fallback: generate simulated data
-            start = datetime.strptime(start_date, "%Y-%m-%d")
-            return [{
-                "land_id": land_id,
-                "timestamp": start,  # datetime object
-                "ndvi_value": 0.72,
-                "metadata": {
-                    "satellite": "Sentinel-2",
-                    "cloud_cover": 5.0,
-                    "resolution": "10m",
-                    "simulated": True,
-                    "reason": f"Unexpected error: {str(e)}"
-                }
-            }]
+            self.logger.error(f"Unexpected error while fetching NDVI data: {str(e)}")
+            raise ValueError(f"Failed to fetch Sentinel-2 data: {str(e)}")

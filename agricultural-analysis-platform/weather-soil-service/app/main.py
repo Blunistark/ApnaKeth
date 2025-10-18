@@ -5,7 +5,10 @@ from sqlalchemy import text
 from datetime import datetime
 import uuid
 import json
+from pathlib import Path
 from .config import Settings
+from .models.bilstm_model import BiLSTMModel
+from .models.fcnn_model import FCNNModel
 
 app = FastAPI()
 
@@ -29,8 +32,34 @@ TemporalSession = async_sessionmaker(temporal_engine, class_=AsyncSession, expir
 AnalyzedSession = async_sessionmaker(analyzed_engine, class_=AsyncSession, expire_on_commit=False)
 UserSession = async_sessionmaker(user_engine, class_=AsyncSession, expire_on_commit=False)
 
+# ML Models - will be loaded at startup
+bilstm_model = None
+fcnn_model = None
+
 @app.on_event("startup")
 async def startup():
+    global bilstm_model, fcnn_model
+    
+    # Load BiLSTM model
+    bilstm_path = Path(__file__).parent.parent / "trained_models" / "bilstm_model.pth"
+    print(f"Loading BiLSTM model from {bilstm_path}...")
+    try:
+        bilstm_model = BiLSTMModel(str(bilstm_path))
+        print("✓ BiLSTM model loaded successfully")
+    except Exception as e:
+        print(f"✗ Error loading BiLSTM model: {e}")
+        raise
+    
+    # Load FCNN model
+    fcnn_path = Path(__file__).parent.parent / "trained_models" / "fcnn_model.pth"
+    print(f"Loading FCNN model from {fcnn_path}...")
+    try:
+        fcnn_model = FCNNModel(str(fcnn_path))
+        print("✓ FCNN model loaded successfully")
+    except Exception as e:
+        print(f"✗ Error loading FCNN model: {e}")
+        raise
+    
     print(f"Weather-Soil Service started")
     print(f"Temporal DB: {settings.TEMPORAL_DB_HOST}:{settings.TEMPORAL_DB_PORT}")
     print(f"Analyzed DB: {settings.ANALYZED_DB_HOST}:{settings.ANALYZED_DB_PORT}")
@@ -44,7 +73,18 @@ async def shutdown():
 
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy", "service": "Weather-Soil Analysis"}
+    bilstm_loaded = bilstm_model is not None
+    fcnn_loaded = fcnn_model is not None
+    all_loaded = bilstm_loaded and fcnn_loaded
+    
+    return {
+        "status": "healthy" if all_loaded else "degraded",
+        "service": "Weather-Soil Analysis",
+        "models": {
+            "bilstm_loaded": bilstm_loaded,
+            "fcnn_loaded": fcnn_loaded
+        }
+    }
 
 @app.get("/")
 async def root():

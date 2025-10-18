@@ -6,7 +6,9 @@ from datetime import datetime
 import uuid
 import json
 import os
+from pathlib import Path
 from .config import Settings
+from .models.ml_model import MLVIModel
 
 app = FastAPI()
 
@@ -26,11 +28,27 @@ analyzed_engine = create_async_engine(settings.analyzed_database_url, echo=True)
 TemporalSession = async_sessionmaker(temporal_engine, class_=AsyncSession, expire_on_commit=False)
 AnalyzedSession = async_sessionmaker(analyzed_engine, class_=AsyncSession, expire_on_commit=False)
 
+# ML Model - will be loaded at startup
+ml_model = None
+
 # RabbitMQ consumer setup (optional - will be implemented later)
 # rabbitmq_consumer = RabbitMQConsumer()
 
 @app.on_event("startup")
 async def startup_event():
+    global ml_model
+    
+    # Load ML model
+    model_path = Path(__file__).parent.parent / "trained_models" / "ml_vi_model.pkl"
+    print(f"Loading ML VI model from {model_path}...")
+    
+    try:
+        ml_model = MLVIModel(str(model_path))
+        print("✓ ML VI model loaded successfully")
+    except Exception as e:
+        print(f"✗ Error loading ML VI model: {e}")
+        raise
+    
     # await rabbitmq_consumer.connect()
     # await rabbitmq_consumer.start_consuming()
     print(f"ML VI Service started")
@@ -45,7 +63,12 @@ async def shutdown_event():
 
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy", "service": "ML VI Analysis"}
+    model_loaded = ml_model is not None
+    return {
+        "status": "healthy" if model_loaded else "degraded",
+        "service": "ML VI Analysis",
+        "model_loaded": model_loaded
+    }
 
 @app.post("/analyze/{land_id}")
 async def analyze_land(land_id: str):
