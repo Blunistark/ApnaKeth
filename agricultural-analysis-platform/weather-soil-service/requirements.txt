@@ -1,10 +1,10 @@
-fastapi
-uvicorn
-sqlalchemy
+# Base image already has: fastapi, uvicorn, torch, numpy, pandas, scikit-learn
+# Only install additional dependencies
+
 asyncpg
-torch
-numpy
-pandas
+sqlalchemy[asyncio]
 pika
 joblib
 python-dotenv
+pydantic-settings
+aio-pika

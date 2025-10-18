@@ -1,17 +1,25 @@
-FROM python:3.11-slim
+# Use pre-built ML base image with common libraries
+FROM agri-ml-base:latest
 
 # Set the working directory
 WORKDIR /app
 
-# Copy requirements and install dependencies
+# Copy requirements and install dependencies (base has most, this installs extras)
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --timeout=300 --retries=5 -r requirements.txt
 
 # Copy the application code
-COPY app/ .
+COPY app /app
+
+# Copy trained models
+COPY trained_models /app/trained_models
 
 # Expose the port the app runs on
 EXPOSE 8004
 
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD python -c "import requests; requests.get('http://localhost:8004/health')" || exit 1
+
 # Command to run the application
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8004", "--reload"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8004"]

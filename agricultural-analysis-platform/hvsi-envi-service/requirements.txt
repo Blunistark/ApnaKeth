@@ -1,7 +1,10 @@
-tensorflow
-torch
-numpy
-pandas
+# Base image already has: tensorflow, torch, numpy, pandas, fastapi, uvicorn, scikit-learn
+# Only install additional dependencies
+
+asyncpg
 pika
 joblib
 python-dotenv
+pydantic-settings
+aio-pika
+sqlalchemy[asyncio]
