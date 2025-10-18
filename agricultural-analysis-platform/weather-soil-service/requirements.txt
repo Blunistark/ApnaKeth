@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+sqlalchemy
+asyncpg
+torch
+numpy
+pandas
+pika
+joblib
+python-dotenv

@@ -1,0 +1,7 @@
+tensorflow
+torch
+numpy
+pandas
+pika
+joblib
+python-dotenv

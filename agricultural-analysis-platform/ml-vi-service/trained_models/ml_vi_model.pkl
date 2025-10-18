@@ -1,0 +1,3 @@
+# The file /agricultural-analysis-platform/agricultural-analysis-platform/ml-vi-service/trained_models/ml_vi_model.pkl is a binary file that contains the trained ML model for NDVI analysis. 
+
+# Since I cannot generate binary files directly, please ensure that you have the trained model file available and place it in the specified directory.

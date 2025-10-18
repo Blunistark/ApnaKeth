@@ -1,0 +1,138 @@
+version: '3.8'
+
+services:
+  temporal-db:
+    image: timescale/timescaledb:latest-pg15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD}
+      POSTGRES_DB: temporal_data
+    volumes:
+      - temporal_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  analyzed-db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ANALYZED_DB_PASSWORD}
+      POSTGRES_DB: analyzed_results
+    volumes:
+      - analyzed_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  user-db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${USER_DB_PASSWORD}
+      POSTGRES_DB: user_management
+    volumes:
+      - user_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  data-ingestion:
+    build:
+      context: ./data-ingestion-service
+      dockerfile: Dockerfile
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      user-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    environment:
+      - TEMPORAL_DB_PASSWORD=${TEMPORAL_DB_PASSWORD}
+      - USER_DB_PASSWORD=${USER_DB_PASSWORD}
+      - RABBITMQ_HOST=rabbitmq
+
+  ml-vi-analysis:
+    build:
+      context: ./ml-vi-service
+      dockerfile: Dockerfile
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+
+  hvsi-envi-analysis:
+    build:
+      context: ./hvsi-envi-service
+      dockerfile: Dockerfile
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+
+  weather-soil-analysis:
+    build:
+      context: ./weather-soil-service
+      dockerfile: Dockerfile
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+
+  backend-api:
+    build:
+      context: ./backend-api
+      dockerfile: Dockerfile
+    depends_on:
+      user-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    environment:
+      - USER_DB_PASSWORD=${USER_DB_PASSWORD}
+      - ANALYZED_DB_PASSWORD=${ANALYZED_DB_PASSWORD}
+      - JWT_SECRET=${JWT_SECRET}
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    networks:
+      - agri-network
+
+volumes:
+  temporal_data:
+  analyzed_data:
+  user_data:
+
+networks:
+  agri-network:
+    driver: bridge

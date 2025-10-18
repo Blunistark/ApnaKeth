@@ -1,0 +1,144 @@
+version: '3.8'
+
+services:
+  temporal-db:
+    image: timescale/timescaledb:latest-pg15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD}
+      POSTGRES_DB: temporal_data
+    volumes:
+      - temporal_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  analyzed-db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ANALYZED_DB_PASSWORD}
+      POSTGRES_DB: analyzed_results
+    volumes:
+      - analyzed_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  user-db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${USER_DB_PASSWORD}
+      POSTGRES_DB: user_management
+    volumes:
+      - user_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  data-ingestion:
+    build:
+      context: ./data-ingestion-service
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      user-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    environment:
+      - TEMPORAL_DB_HOST=temporal-db
+      - USER_DB_HOST=user-db
+      - RABBITMQ_HOST=rabbitmq
+
+  ml-vi-analysis:
+    build:
+      context: ./ml-vi-service
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    environment:
+      - TEMPORAL_DB_HOST=temporal-db
+      - ANALYZED_DB_HOST=analyzed-db
+      - RABBITMQ_HOST=rabbitmq
+
+  hvsi-envi-analysis:
+    build:
+      context: ./hvsi-envi-service
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    environment:
+      - TEMPORAL_DB_HOST=temporal-db
+      - ANALYZED_DB_HOST=analyzed-db
+      - RABBITMQ_HOST=rabbitmq
+
+  weather-soil-analysis:
+    build:
+      context: ./weather-soil-service
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    environment:
+      - TEMPORAL_DB_HOST=temporal-db
+      - ANALYZED_DB_HOST=analyzed-db
+      - RABBITMQ_HOST=rabbitmq
+
+  backend-api:
+    build:
+      context: ./backend-api
+    depends_on:
+      user-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    environment:
+      - USER_DB_HOST=user-db
+      - ANALYZED_DB_HOST=analyzed-db
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    networks:
+      - agri-network
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+networks:
+  agri-network:
+    driver: bridge
+
+volumes:
+  temporal_data:
+  analyzed_data:
+  user_data:

@@ -1,0 +1,214 @@
+version: '3.8'
+
+services:
+  temporal-db:
+    image: timescale/timescaledb:latest-pg15
+    container_name: temporal-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD}
+      POSTGRES_DB: temporal_data
+    volumes:
+      - temporal_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  analyzed-db:
+    image: postgres:15
+    container_name: analyzed-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ANALYZED_DB_PASSWORD}
+      POSTGRES_DB: analyzed_results
+    volumes:
+      - analyzed_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  user-db:
+    image: postgres:15
+    container_name: user-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${USER_DB_PASSWORD}
+      POSTGRES_DB: user_management
+    volumes:
+      - user_data:/var/lib/postgresql/data
+    networks:
+      - agri-network
+    ports:
+      - "5434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  data-ingestion:
+    build:
+      context: ./data-ingestion-service
+      dockerfile: Dockerfile
+    container_name: data-ingestion
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      user-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    ports:
+      - "8001:8001"
+    environment:
+      - TEMPORAL_DB_HOST=temporal-db
+      - TEMPORAL_DB_PORT=5432
+      - TEMPORAL_DB_NAME=temporal_data
+      - TEMPORAL_DB_USER=postgres
+      - TEMPORAL_DB_PASSWORD=${TEMPORAL_DB_PASSWORD}
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+
+  ml-vi-analysis:
+    build:
+      context: ./ml-vi-service
+      dockerfile: Dockerfile
+    container_name: ml-vi-analysis
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    ports:
+      - "8002:8002"
+    environment:
+      - TEMPORAL_DB_HOST=temporal-db
+      - TEMPORAL_DB_PORT=5432
+      - TEMPORAL_DB_NAME=temporal_data
+      - TEMPORAL_DB_USER=postgres
+      - TEMPORAL_DB_PASSWORD=${TEMPORAL_DB_PASSWORD}
+      - ANALYZED_DB_HOST=analyzed-db
+      - ANALYZED_DB_PORT=5432
+      - ANALYZED_DB_NAME=analyzed_results
+      - ANALYZED_DB_USER=postgres
+      - ANALYZED_DB_PASSWORD=${ANALYZED_DB_PASSWORD}
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+
+  hvsi-envi-analysis:
+    build:
+      context: ./hvsi-envi-service
+      dockerfile: Dockerfile
+    container_name: hvsi-envi-analysis
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    ports:
+      - "8003:8003"
+    environment:
+      - TEMPORAL_DB_HOST=temporal-db
+      - TEMPORAL_DB_PORT=5432
+      - TEMPORAL_DB_NAME=temporal_data
+      - TEMPORAL_DB_USER=postgres
+      - TEMPORAL_DB_PASSWORD=${TEMPORAL_DB_PASSWORD}
+      - ANALYZED_DB_HOST=analyzed-db
+      - ANALYZED_DB_PORT=5432
+      - ANALYZED_DB_NAME=analyzed_results
+      - ANALYZED_DB_USER=postgres
+      - ANALYZED_DB_PASSWORD=${ANALYZED_DB_PASSWORD}
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+
+  weather-soil-analysis:
+    build:
+      context: ./weather-soil-service
+      dockerfile: Dockerfile
+    container_name: weather-soil-analysis
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    ports:
+      - "8004:8004"
+    environment:
+      - TEMPORAL_DB_HOST=temporal-db
+      - TEMPORAL_DB_PORT=5432
+      - TEMPORAL_DB_NAME=temporal_data
+      - TEMPORAL_DB_USER=postgres
+      - TEMPORAL_DB_PASSWORD=${TEMPORAL_DB_PASSWORD}
+      - ANALYZED_DB_HOST=analyzed-db
+      - ANALYZED_DB_PORT=5432
+      - ANALYZED_DB_NAME=analyzed_results
+      - ANALYZED_DB_USER=postgres
+      - ANALYZED_DB_PASSWORD=${ANALYZED_DB_PASSWORD}
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+
+  backend-api:
+    build:
+      context: ./backend-api
+      dockerfile: Dockerfile
+    container_name: backend-api
+    depends_on:
+      user-db:
+        condition: service_healthy
+      analyzed-db:
+        condition: service_healthy
+    networks:
+      - agri-network
+    ports:
+      - "3000:3000"
+    environment:
+      - USER_DB_HOST=user-db
+      - USER_DB_PORT=5432
+      - USER_DB_NAME=user_management
+      - USER_DB_USER=postgres
+      - USER_DB_PASSWORD=${USER_DB_PASSWORD}
+      - ANALYZED_DB_HOST=analyzed-db
+      - ANALYZED_DB_PORT=5432
+      - ANALYZED_DB_NAME=analyzed_results
+      - ANALYZED_DB_USER=postgres
+      - ANALYZED_DB_PASSWORD=${ANALYZED_DB_PASSWORD}
+      - JWT_SECRET=${JWT_SECRET}
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    networks:
+      - agri-network
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+
+networks:
+  agri-network:
+    driver: bridge
+
+volumes:
+  temporal_data:
+  analyzed_data:
+  user_data:

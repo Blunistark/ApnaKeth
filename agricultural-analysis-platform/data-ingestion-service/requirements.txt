@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+sqlalchemy
+asyncpg
+pydantic
+httpx
+pika
+python-dotenv
+apScheduler
+psycopg2-binary
