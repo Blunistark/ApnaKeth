@@ -6,11 +6,13 @@ from datetime import datetime, timedelta
 import uuid
 import json
 import logging
+import threading
 from app.config import settings
 from app.services.sentinel_service import SentinelDataFetcher
 from app.services.weather_service import WeatherDataFetcher
 from app.services.soil_service import SoilDataFetcher
 from app.utils.rabbitmq import RabbitMQManager
+from app.utils.consumer import start_consumer
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -54,9 +56,15 @@ async def startup_event():
         )
         rabbitmq_manager.connect()
         print("✓ RabbitMQ connection established")
+        
+        # Start RabbitMQ consumer in background thread
+        consumer_thread = threading.Thread(target=start_consumer, daemon=True)
+        consumer_thread.start()
+        print("✓ RabbitMQ consumer started in background")
+        
     except Exception as e:
         print(f"⚠ Warning: Could not connect to RabbitMQ: {e}")
-        print("Service will continue without event publishing")
+        print("Service will continue without event consuming")
     
 # Initialize API fetchers with credentials from settings
 sentinel_fetcher = SentinelDataFetcher(api_key=settings.SENTINEL_API_KEY)

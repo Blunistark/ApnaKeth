@@ -1,5 +1,7 @@
 const { userPool } = require('../config/database');
 const { v4: uuidv4 } = require('uuid');
+const rabbitmq = require('../utils/rabbitmq');
+const logger = require('../utils/logger');
 
 exports.createLand = async (req, res) => {
     try {
@@ -22,7 +24,23 @@ exports.createLand = async (req, res) => {
             [land_id, farmerId, name, JSON.stringify(coordinates), area, crop_type]
         );
 
-        return res.status(201).json(result.rows[0]);
+        const landData = result.rows[0];
+
+        // Publish message to trigger data ingestion
+        await rabbitmq.publishMessage('land.created', {
+            event: 'land_created',
+            land_id: landData.land_id,
+            farmer_id: farmerId,
+            name: landData.name,
+            coordinates: coordinates,
+            area: landData.area,
+            crop_type: landData.crop_type,
+            timestamp: new Date().toISOString()
+        });
+
+        logger.info(`✓ Land created and data ingestion triggered for land_id: ${landData.land_id}`);
+
+        return res.status(201).json(landData);
     } catch (error) {
         console.error('Create land error:', error);
         return res.status(500).json({ error: 'Failed to create land parcel' });

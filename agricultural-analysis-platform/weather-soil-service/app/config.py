@@ -25,8 +25,8 @@ class Settings(BaseSettings):
     # RabbitMQ configuration
     RABBITMQ_HOST: str = "localhost"
     RABBITMQ_PORT: int = 5672
-    RABBITMQ_USER: str = "guest"
-    RABBITMQ_PASSWORD: str = "guest"
+    RABBITMQ_USER: str = "admin"
+    RABBITMQ_PASSWORD: str = "rabbitmq_pass_2024"
 
     # API Keys
     FAO_API_KEY: str = "not_required"

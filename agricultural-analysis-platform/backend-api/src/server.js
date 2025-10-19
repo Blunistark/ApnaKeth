@@ -1,6 +1,8 @@
 const express = require('express');
 const cors = require('cors');
 const { connectDB } = require('./config/database');
+const rabbitmq = require('./utils/rabbitmq');
+const logger = require('./utils/logger');
 require('dotenv').config();
 
 const app = express();
@@ -34,11 +36,15 @@ app.use(errorHandler);
 const startServer = async () => {
     try {
         await connectDB();
+        
+        // Connect to RabbitMQ
+        await rabbitmq.connect();
+        
         app.listen(PORT, () => {
-            console.log(`Server is running on port ${PORT}`);
+            logger.info(`Server is running on port ${PORT}`);
         });
     } catch (error) {
-        console.error('Unable to start server:', error);
+        logger.error('Unable to start server:', error);
         process.exit(1);
     }
 };

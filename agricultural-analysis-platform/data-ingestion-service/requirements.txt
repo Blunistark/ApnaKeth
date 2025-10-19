@@ -8,3 +8,4 @@ pika
 python-dotenv
 apScheduler
 psycopg2-binary
+aiohttp

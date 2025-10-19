@@ -1,8 +1,0 @@
-{
-  "email": "farmer@test.com",
-  "password": "test123",
-  "name": "Test Farmer",
-  "location": "Punjab",
-  "farm_size": 10.5,
-  "primary_crop_types": ["wheat", "rice"]
-}

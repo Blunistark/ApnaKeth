@@ -200,6 +200,8 @@ services:
         condition: service_healthy
       analyzed-db:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     networks:
       - agri-network
     ports:
@@ -215,6 +217,10 @@ services:
       - ANALYZED_DB_NAME=analyzed_results
       - ANALYZED_DB_USER=postgres
       - ANALYZED_DB_PASSWORD=${ANALYZED_DB_PASSWORD}
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
       - JWT_SECRET=${JWT_SECRET}
       - NODE_ENV=production
       - PORT=3000

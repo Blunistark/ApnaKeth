@@ -4,8 +4,8 @@ class Settings(BaseSettings):
     # RabbitMQ configuration
     RABBITMQ_HOST: str = "localhost"
     RABBITMQ_PORT: int = 5672
-    RABBITMQ_USER: str = "guest"
-    RABBITMQ_PASSWORD: str = "guest"
+    RABBITMQ_USER: str = "admin"
+    RABBITMQ_PASSWORD: str = "rabbitmq_pass_2024"
 
     # Model paths
     HVSI_MODEL_PATH: str = "trained_models/hvsi_model.h5"

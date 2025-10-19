@@ -213,7 +213,8 @@ class AnalysisController {
             });
         }
 
-        return recommendations;
+        // Convert array of recommendations to a single formatted string
+        return recommendations.map(rec => rec.message).join(' ');
     }
 }
 
